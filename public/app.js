@@ -151,6 +151,7 @@ function placeTokens() {
   });
   document.querySelectorAll('#board .tile').forEach((t) => {
     const list = at[t.dataset.i] || [];
+    t.querySelector('.toks').classList.toggle('crowd', list.length >= 3);
     t.querySelector('.toks').innerHTML = list.map((p) => tokenHTML(p, 'tok' + (p.jail && !walking.has(p.id) ? ' jailed' : '') + (p.id === you ? ' me' : '') + (walking.has(p.id) ? ' hop' : ''))).join('');
   });
 }

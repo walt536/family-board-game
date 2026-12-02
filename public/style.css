@@ -207,3 +207,7 @@ label{font-weight:800;display:block;margin-bottom:6px}
 #homeForm.invited .joinrow{order:3}
 #homeForm.invited .or{order:4}
 #homeForm.invited #createBtn{order:5}
+/* three or more players on one space: smaller tokens so up to six fit in a 2x3 or 3x2 block */
+.toks.crowd{gap:.15cqi;padding:.2cqi}
+.toks.crowd .tok,.toks.crowd .tok.me{width:3.6cqi;height:3.6cqi;font-size:1.9cqi;border-width:.3cqi}
+.toks.crowd .tok.me{box-shadow:0 0 0 .35cqi #fff,0 .3cqi 0 rgba(0,0,0,.35)}

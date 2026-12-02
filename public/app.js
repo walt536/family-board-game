@@ -27,9 +27,11 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === 'state') {
       const wasMyTurn = myTurn();
+      const fresh = !S || S.code !== m.state.code || S.status !== 'playing';
       S = m.state; you = m.you;
       store.set('bt_code', S.code);
       if (urlCode() !== S.code) history.replaceState(null, '', '/?code=' + S.code);
+      if (S.status !== 'lobby') planWalks(fresh);
       render();
       if (!wasMyTurn && myTurn() && S.phase === 'roll') { try { navigator.vibrate && navigator.vibrate(120); } catch {} }
     } else if (m.type === 'error') {
@@ -108,13 +110,10 @@ const sideOf = (i) => (i < 10 ? 'b' : i < 20 ? 'l' : i < 30 ? 't' : 'r');
 const CORNER = { 0: ['Start', 'Collect $200 as you pass'], 10: ['Lockup', 'Just visiting'], 20: ['Town Square', 'Free rest stop'], 30: ['Go to Lockup', 'Do not pass Start'] };
 
 function renderBoard() {
-  const tokensAt = {};
-  S.players.forEach((p) => { if (!p.bankrupt) (tokensAt[p.pos] = tokensAt[p.pos] || []).push(p); });
   let h = '';
   SPACES.forEach((s, i) => {
     const [r, c] = cell(i);
     const pr = S.props[i];
-    const toks = (tokensAt[i] || []).map((p) => tokenHTML(p, 'tok' + (p.jail ? ' jailed' : '') + (p.id === you ? ' me' : ''))).join('');
     const cls = ['tile', i === focusIdx ? 'focus' : ''];
     let inner = '';
     if (CORNER[i]) {
@@ -133,10 +132,61 @@ function renderBoard() {
       inner = `${band}${glyph}<div class="nm">${esc(s.name)}</div>${price ? `<div class="pr">${price}</div>` : ''}`;
       if (pr && pr.owner) { const o = P(pr.owner); if (o) inner += `<div class="own" style="--o:${o.color}"></div>`; }
     }
-    h += `<div class="${cls.join(' ')}" style="grid-row:${r};grid-column:${c}" data-i="${i}" title="${esc(s.name)}">${inner}<div class="toks">${toks}</div></div>`;
+    h += `<div class="${cls.join(' ')}" style="grid-row:${r};grid-column:${c}" data-i="${i}" title="${esc(s.name)}">${inner}<div class="toks"></div></div>`;
   });
   h += `<div class="center">${renderCenter()}</div>`;
   $('#board').innerHTML = h;
+  placeTokens();
+}
+
+// ---------- walking tokens ----------
+const shown = {}, paths = {}, wasJailed = {};
+let walkTimer = null, walking = new Set();
+function placeTokens() {
+  const at = {};
+  S.players.forEach((p) => {
+    if (p.bankrupt) return;
+    const pos = shown[p.id] ?? p.pos;
+    (at[pos] = at[pos] || []).push(p);
+  });
+  document.querySelectorAll('#board .tile').forEach((t) => {
+    const list = at[t.dataset.i] || [];
+    t.querySelector('.toks').innerHTML = list.map((p) => tokenHTML(p, 'tok' + (p.jail && !walking.has(p.id) ? ' jailed' : '') + (p.id === you ? ' me' : '') + (walking.has(p.id) ? ' hop' : ''))).join('');
+  });
+}
+function planWalks(fresh) {
+  S.players.forEach((p) => {
+    const from = shown[p.id];
+    if (fresh || from == null || p.bankrupt) { shown[p.id] = p.pos; paths[p.id] = []; wasJailed[p.id] = p.jail; return; }
+    const target = p.pos, path = [];
+    if (from !== target) {
+      const fwd = (a, b) => { const out = []; let x = a; while (x !== b) { x = (x + 1) % 40; out.push(x); } return out; };
+      if (p.jail && !wasJailed[p.id] && target === 10) {
+        // walk to "Go to Lockup" first if that is where the dice sent them, then jump
+        const roll = S.dice ? S.dice[0] + S.dice[1] : 0;
+        if ((from + roll) % 40 === 30) path.push(...fwd(from, 30));
+        path.push(10);
+      } else if ((from - target + 40) % 40 <= 3) {
+        for (let x = from; x !== target;) { x = (x + 39) % 40; path.push(x); }
+      } else path.push(...fwd(from, target));
+    }
+    paths[p.id] = path;
+    wasJailed[p.id] = p.jail;
+  });
+  if (!walkTimer) walkStep();
+}
+function walkStep() {
+  walkTimer = null;
+  walking = new Set();
+  let longest = 0;
+  S.players.forEach((p) => {
+    const path = paths[p.id];
+    if (path && path.length) { shown[p.id] = path.shift(); walking.add(p.id); longest = Math.max(longest, path.length + 1); }
+  });
+  if (!walking.size) { if (S.status !== 'lobby') placeTokens(); return; }
+  placeTokens();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  walkTimer = setTimeout(walkStep, reduce ? 20 : Math.max(90, Math.min(220, 2600 / longest)));
 }
 
 function dieHTML(n, roll) {
@@ -160,18 +210,20 @@ function deedHTML(i) {
   if (s.type === 'prop') {
     const g = GROUPS[s.group];
     head = `<div class="dh" style="background:${g.color}">${esc(s.name)}<small>${g.name} group</small></div>`;
-    const rows = [['Rent', s.rent[0]], ['Full group', s.rent[0] * 2], ['1 house', s.rent[1]], ['2 houses', s.rent[2]], ['3 houses', s.rent[3]], ['4 houses', s.rent[4]], ['Hotel', s.rent[5]]];
-    const curRow = !owner ? -1 : pr.houses ? pr.houses + 1 : ownsGroup(pr.owner, s.group) ? 1 : 0;
-    body = rows.map((r, k) => `<div class="${k === curRow ? 'cur' : ''}"><span>${r[0]}</span><b>${money(r[1])}</b></div>`).join('') +
-      `<div><span>Each building</span><b>${money(g.house)}</b></div>`;
+    // which rent applies right now: 0 base, 1 full group, 2-5 houses, 6 hotel
+    const cur = !owner ? -1 : pr.houses ? pr.houses + 1 : ownsGroup(pr.owner, s.group) ? 1 : 0;
+    const v = (n, k) => `<b class="${k === cur ? 'now' : ''}">${money(n)}</b>`;
+    body = `<div><span>Rent</span><span>${v(s.rent[0], 0)} · group ${v(s.rent[0] * 2, 1)}</span></div>` +
+      `<div><span>Houses</span><span>${[1, 2, 3, 4].map((h) => v(s.rent[h], h + 1)).join(' ')}</span></div>` +
+      `<div><span>Hotel</span><span>${v(s.rent[5], 6)} · build ${money(g.house)}</span></div>`;
   } else if (s.type === 'station') {
     head = `<div class="dh" style="background:var(--ink)">${esc(s.name)}<small>Station</small></div>`;
-    body = [1, 2, 3, 4].map((n) => `<div><span>Own ${n}</span><b>${money(25 * 2 ** (n - 1))}</b></div>`).join('');
+    body = `<div><span>Rent if you own</span></div><div><span>1 · 2 · 3 · 4</span><span>${[1, 2, 3, 4].map((n) => `<b>${money(25 * 2 ** (n - 1))}</b>`).join(' ')}</span></div>`;
   } else {
     head = `<div class="dh" style="background:${s.kind === 'water' ? '#2d8fb5' : '#c9432a'}">${esc(s.name)}<small>Utility</small></div>`;
     body = `<div><span>Own 1</span><b>4× dice</b></div><div><span>Own both</span><b>10× dice</b></div>`;
   }
-  body += `<div><span>Price · Mortgage</span><b>${money(s.price)} · ${money(s.price / 2)}</b></div>`;
+  body += `<div><span>Price</span><span><b>${money(s.price)}</b> · mortgage ${money(s.price / 2)}</span></div>`;
   const foot = owner ? `Owned by ${esc(owner.id === you ? 'you' : owner.name)}${pr.mortgaged ? ' · mortgaged' : ''}` : 'For sale';
   return `<div class="deed">${head}<div class="db">${body}</div><div class="df">${foot}</div></div>`;
 }
@@ -179,12 +231,11 @@ function deedHTML(i) {
 function renderCenter() {
   const roll = S.rollSeq !== lastRollSeq && lastRollSeq !== null;
   const dice = S.dice ? `<div class="dice">${dieHTML(S.dice[0], roll)}${dieHTML(S.dice[1], roll)}</div>` : '<div class="dice"></div>';
-  const last = S.log.length ? S.log[S.log.length - 1].t : '';
   let pop = '';
   if (showCard) {
     pop = `<div class="cardpop ${showCard.deck}" data-close="card"><h4>${showCard.deck === 'lucky' ? 'Lucky Break' : 'Town Notice'}</h4><p>${esc(showCard.text)}</p><span class="small muted">Tap to close</span></div>`;
   }
-  return `<div class="logo">Boomtown</div>${dice}${focusIdx != null ? deedHTML(focusIdx) : ''}<div class="ticker">${esc(last)}</div>${pop}`;
+  return `<div class="logo">Boomtown</div>${dice}${focusIdx != null ? deedHTML(focusIdx) : ''}${pop}`;
 }
 
 // ---------- action panel ----------
@@ -204,6 +255,8 @@ function renderAction() {
   const myDebt = m && S.debts.find((d) => d.from === you);
   const auction = S.pending && S.pending.type === 'auction' ? S.pending : null;
 
+  const last = S.log.length ? S.log[S.log.length - 1].t : '';
+  if (last) h += `<p class="latest">${esc(last)}</p>`;
   if (!m) h += `<p class="muted">You are watching this game.</p>`;
   else if (m.bankrupt) h += `<p class="muted">You are out, but you can keep watching.</p>`;
 
@@ -259,12 +312,27 @@ function renderAction() {
 }
 const alive = () => S.players.filter((p) => !p.bankrupt);
 function lastWasDouble() { return S.dice && S.dice[0] === S.dice[1] && S.log.slice(-6).some((l) => l.t.includes('(doubles!)')); }
+function propInfo(i) {
+  const s = SPACES[i];
+  if (s.type === 'prop') return { color: GROUPS[s.group].color, kind: GROUPS[s.group].name + ' group' };
+  if (s.type === 'station') return { color: '#1d1f33', kind: 'Station' };
+  return { color: '#9aa0b5', kind: 'Utility' };
+}
+function propPill(i) {
+  const { color, kind } = propInfo(i);
+  const mort = S.props[i].mortgaged ? ' · mortgaged' : '';
+  return `<span class="pill"><i style="background:${color}"></i><span><b>${esc(SPACES[i].name)}</b><small>${kind}${mort}</small></span></span>`;
+}
 function tradeSummary(t, forMe) {
-  const list = (arr, cash) => [...arr.map((i) => esc(SPACES[i].name)), cash ? money(cash) : null].filter(Boolean).join(', ') || 'nothing';
-  const from = P(t.from).name;
-  return forMe
-    ? `<div>You get: ${list(t.give, t.giveCash)}</div><div>You give: ${list(t.get, t.getCash)}</div>`
-    : `<div>You give: ${list(t.give, t.giveCash)}</div><div>You get: ${list(t.get, t.getCash)}</div>`;
+  const list = (arr, cash) => {
+    const items = arr.map(propPill);
+    if (cash) items.push(`<span class="pill cashpill">${money(cash)} cash</span>`);
+    return items.length ? items.join('') : '<span class="muted">nothing</span>';
+  };
+  const [a, b] = forMe ? [t.get, t.give] : [t.give, t.get];
+  const [ac, bc] = forMe ? [t.getCash, t.giveCash] : [t.giveCash, t.getCash];
+  return `<div class="tside"><span class="tlabel">You give</span><div class="pills">${list(a, ac)}</div></div>
+    <div class="tside"><span class="tlabel">You get</span><div class="pills">${list(b, bc)}</div></div>`;
 }
 
 // ---------- players / mine / log ----------
@@ -288,7 +356,7 @@ function renderMine() {
   if (!owned.length) { $('#mine').innerHTML = '<p class="muted small">You don\'t own anything yet. Land on a space that\'s for sale to buy it.</p>'; return; }
   $('#mine').innerHTML = owned.map((i) => {
     const s = SPACES[i], pr = S.props[i];
-    const color = s.type === 'prop' ? GROUPS[s.group].color : s.type === 'station' ? '#1d1f33' : '#9aa0b5';
+    const color = propInfo(i).color;
     const stat = pr.mortgaged ? 'Mortgaged' : `${s.type === 'prop' && pr.houses ? (pr.houses === 5 ? 'Hotel · ' : pr.houses + ' house' + (pr.houses > 1 ? 's' : '') + ' · ') : ''}Rent ${typeof rentNow(i) === 'number' ? money(rentNow(i)) : rentNow(i)}`;
     const b = [];
     if (s.type === 'prop' && ownsGroup(you, s.group) && !pr.mortgaged) {
@@ -357,6 +425,13 @@ function render() {
     drawSkyline();
     if (!$('#nameIn').value) $('#nameIn').value = store.get('bt_name') || '';
     const c = urlCode(); if (c && !$('#codeIn').value) $('#codeIn').value = c;
+    // arriving from an invite link: joining is the main action
+    const invited = !!c;
+    $('#joinBtn').className = invited ? 'btn primary' : 'btn';
+    $('#joinBtn').textContent = invited ? `Join game ${c}` : 'Join';
+    $('#createBtn').className = invited ? 'btn wide' : 'btn primary wide';
+    $('#homeForm').classList.toggle('invited', invited);
+    $('#homeForm .or span').textContent = invited ? 'or start your own game' : 'or join with a code';
     document.title = 'Boomtown';
     return;
   }
@@ -396,7 +471,7 @@ function drawTrade() {
   $('#tradeWho').innerHTML = others.map((p) => `<button data-to="${p.id}" aria-pressed="${trade.to === p.id}">${tokenHTML(p, 'dot')}${esc(p.name)}</button>`).join('');
   const list = (pid, set, side) => {
     const ids = tradeable(pid);
-    return ids.length ? ids.map((i) => `<label><input type="checkbox" data-side="${side}" value="${i}" ${set.has(i) ? 'checked' : ''}><span class="chip" style="height:18px;width:10px;background:${SPACES[i].group ? GROUPS[SPACES[i].group].color : '#1d1f33'}"></span>${esc(SPACES[i].name)}${S.props[i].mortgaged ? ' (mortgaged)' : ''}</label>`).join('') : '<span class="none">No properties to trade</span>';
+    return ids.length ? ids.map((i) => `<label><input type="checkbox" data-side="${side}" value="${i}" ${set.has(i) ? 'checked' : ''}><span class="chip" style="height:30px;width:12px;background:${propInfo(i).color}"></span><span><b>${esc(SPACES[i].name)}</b><small class="muted" style="display:block">${propInfo(i).kind}${S.props[i].mortgaged ? ' · mortgaged' : ''}</small></span></label>`).join('') : '<span class="none">No properties to trade</span>';
   };
   $('#tradeGive').innerHTML = list(you, trade.give, 'give');
   $('#tradeGet').innerHTML = list(trade.to, trade.get, 'get');
@@ -443,12 +518,16 @@ $('#tradeSend').onclick = () => {
   $('#tradeBox').hidden = true; trade = null;
 };
 
-$('#homeForm').addEventListener('submit', (e) => {
-  e.preventDefault();
+$('#createBtn').onclick = () => {
   const name = $('#nameIn').value.trim();
-  if (!name) return toast('Type your name first.');
+  if (!name) { $('#nameIn').focus(); return toast('Type your name first.'); }
   store.set('bt_name', name);
   send({ type: 'create', name });
+};
+// pressing Enter joins when a code is filled in, otherwise starts a game
+$('#homeForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  ($('#codeIn').value.trim().length === 4 ? $('#joinBtn') : $('#createBtn')).click();
 });
 $('#joinBtn').onclick = () => {
   const name = $('#nameIn').value.trim(), code = $('#codeIn').value.trim().toUpperCase();
@@ -458,6 +537,7 @@ $('#joinBtn').onclick = () => {
   send({ type: 'join', code, name });
 };
 $('#codeIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#joinBtn').click(); } });
+$('#nameIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#homeForm').requestSubmit(); } });
 $('#startBtn').onclick = () => act('start');
 $('#leaveBtn').onclick = () => act('leave');
 $('#shareBtn').onclick = async () => {

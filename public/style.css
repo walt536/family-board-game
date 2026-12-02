@@ -99,12 +99,15 @@ label{font-weight:800;display:block;margin-bottom:6px}
 .tok{width:3.5cqi;height:3.5cqi;border-radius:50%;border:.35cqi solid var(--ink);display:grid;place-items:center;color:#fff;font:800 1.8cqi/1 Nunito,sans-serif;box-shadow:0 .3cqi 0 rgba(0,0,0,.35)}
 .tok.jailed{outline:.35cqi dashed var(--ink);outline-offset:.2cqi}
 .tok.me{width:4.2cqi;height:4.2cqi}
+.tok.hop{animation:hop .2s ease-out;z-index:2}
+@keyframes hop{0%{transform:translateY(-35%) scale(1.15)}100%{transform:none}}
+@media(prefers-reduced-motion:reduce){.tok.hop{animation:none}}
 .corner{background:var(--sun)}
 .corner .cname{font:400 2cqi/1 "Lilita One",sans-serif;padding:0 .6cqi}
 .corner .csub{font-size:1.25cqi;font-weight:800;margin-top:.4cqi}
 .corner.c20{background:var(--mint)}
 .corner.c30,.corner.c10{background:#ffd9cf}
-.center{grid-row:2/11;grid-column:2/11;background:var(--mint);display:grid;grid-template-rows:auto auto 1fr auto;gap:1.4cqi;padding:2.4cqi;align-items:start;justify-items:center;position:relative;overflow:hidden}
+.center{grid-row:2/11;grid-column:2/11;background:var(--mint);display:grid;grid-template-rows:auto auto 1fr;gap:1.4cqi;padding:2.4cqi;align-items:start;justify-items:center;position:relative;overflow:hidden}
 .center .logo{font-size:5cqi;color:var(--table);text-shadow:0 .5cqi 0 var(--sun)}
 .dice{display:flex;gap:2cqi}
 .die{width:7cqi;height:7cqi;background:#fff;border:.45cqi solid var(--ink);border-radius:1.4cqi;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);padding:.8cqi;box-shadow:0 .5cqi 0 var(--ink)}
@@ -118,9 +121,11 @@ label{font-weight:800;display:block;margin-bottom:6px}
 .deed .db{padding:1cqi 1.6cqi}
 .deed .db div{display:flex;justify-content:space-between;gap:1cqi}
 .deed .db b{font-variant-numeric:tabular-nums}
-.deed .db .cur{background:#fff3c4;margin:0 -1.6cqi;padding:0 1.6cqi}
+.deed .db span{white-space:nowrap}
+.deed .db div{padding:.2cqi 0}
+.deed .db div+div{border-top:.2cqi solid #efede4}
+.deed b.now{background:var(--sun);padding:0 .5cqi;border-radius:.6cqi;outline:.25cqi solid var(--ink)}
 .deed .df{padding:.8cqi 1.6cqi;border-top:.3cqi solid #e3e1d8;font-weight:800;text-align:center}
-.ticker{font-size:2.3cqi;line-height:1.3;text-align:center;font-weight:600;max-width:60cqi}
 .cardpop{position:absolute;inset:16% 10%;background:#fff;border:.5cqi solid var(--ink);border-radius:2cqi;display:grid;place-content:center;gap:2cqi;text-align:center;padding:4cqi;box-shadow:0 1cqi 0 var(--ink);animation:pop .35s ease-out}
 .cardpop h4{margin:0;font:400 4.4cqi/1 "Lilita One",sans-serif}
 .cardpop p{margin:0;font-size:3.2cqi;font-weight:700}
@@ -135,10 +140,9 @@ label{font-weight:800;display:block;margin-bottom:6px}
   .corner .csub{display:none}
   .tok{width:4.4cqi;height:4.4cqi;font-size:2.2cqi}
   .tok.me{width:5cqi;height:5cqi}
-  .deed{width:min(100%,58cqi);font-size:3cqi}
-  .deed .dh{font-size:3.6cqi}
-  .deed .dh small{font-size:2.5cqi}
-  .ticker{font-size:3.2cqi}
+  .deed{width:min(100%,64cqi);font-size:3.1cqi}
+  .deed .dh{font-size:3.8cqi;padding:1cqi}
+  .deed .dh small{font-size:2.6cqi}
   .center .logo{font-size:6cqi}
   .die{width:9cqi;height:9cqi}
   .die i{width:1.8cqi;height:1.8cqi}
@@ -187,3 +191,19 @@ label{font-weight:800;display:block;margin-bottom:6px}
 
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom,0px));background:var(--ink);color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;z-index:30;max-width:calc(100% - 32px);box-shadow:0 4px 0 rgba(0,0,0,.3)}
 .conn{position:fixed;top:0;left:0;right:0;background:var(--tomato);color:#fff;text-align:center;font-weight:800;padding:6px;padding-top:max(6px,env(safe-area-inset-top,0px));z-index:40}
+
+/* latest event line + trade pills */
+.action p.latest{font-size:14px;font-weight:700;color:var(--soft);margin:0 0 10px;padding-bottom:10px;border-bottom:1px solid #e3e1d8}
+.tside{display:grid;gap:6px;margin-top:8px}
+.tlabel{font-size:13px;font-weight:800;color:var(--soft)}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 10px 5px 5px;border:2px solid var(--ink);border-radius:10px;background:#fff;line-height:1.15}
+.pill i{width:12px;align-self:stretch;min-height:28px;border-radius:4px;border:1.5px solid var(--ink);flex:none}
+.pill b{display:block;font-size:14px}
+.pill small{display:block;font-size:12px;color:var(--soft);font-weight:700}
+.pill.cashpill{padding:5px 10px;font-weight:800;background:#e7f7ec}
+/* invited: name, then join, then the option to start a new game */
+#homeForm.invited{display:flex;flex-direction:column}
+#homeForm.invited .joinrow{order:3}
+#homeForm.invited .or{order:4}
+#homeForm.invited #createBtn{order:5}

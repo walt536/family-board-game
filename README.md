@@ -17,6 +17,7 @@ If the link above does not work: in Render tap **New → Web Service → Public 
 - Everyone else opens the site, types their name and the code, and taps **Join**.
 - The host taps **Start game** once 2 to 6 players are in.
 - If someone closes the page, they can reopen the site on the same device and they are put straight back in their seat.
+- Short on players? The host can tap **Add computer player** in the lobby (up to 6 players in total). Computer players take their own turns, bid in auctions, build houses, and make and answer trade offers. They pause while nobody has the game open. If every person goes bankrupt, the game ends.
 
 ## Rules in short
 

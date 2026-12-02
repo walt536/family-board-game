@@ -2,6 +2,7 @@
 const { GROUPS, SPACES, LUCKY, NOTICE, TOKEN_COLORS, START_CASH, PASS_START, JAIL_FEE } = require('./public/board.js');
 
 const MAX_PLAYERS = 6;
+const BOT_NAMES = ['Robo Rita', 'Chip', 'Bolt', 'Gizmo', 'Pixel'];
 const rid = () => Math.random().toString(36).slice(2, 10);
 const shuffle = (n) => {
   const a = [...Array(n).keys()];
@@ -184,7 +185,7 @@ function settle(g) {
   g.phase = !g.rolled || (g.canRollAgain && !p.jail && !p.bankrupt) ? 'roll' : 'end';
 }
 function nextTurn(g) {
-  g.doubles = 0; g.canRollAgain = false;
+  g.doubles = 0; g.canRollAgain = false; g.turnNo = (g.turnNo || 0) + 1;
   if (g.status !== 'playing') return;
   let n = g.turn;
   for (let k = 0; k < g.players.length; k++) {
@@ -218,6 +219,7 @@ function goBankrupt(g, p, creditorId) {
   }
   const left = alive(g);
   if (left.length <= 1) { finish(g, left[0] || null); return; }
+  if (!left.some((o) => !o.bot)) { log(g, 'Only computer players are left.'); finish(g, null); return; }
   if (cur(g).id === p.id) nextTurn(g);
   else settle(g);
 }
@@ -280,7 +282,25 @@ function act(g, pid, m) {
     if (a === 'leave') {
       g.players = g.players.filter((o) => o.id !== pid);
       log(g, `${p.name} left.`);
-      if (g.hostId === pid) g.hostId = g.players[0] ? g.players[0].id : null;
+      if (g.hostId === pid) { const h = g.players.find((o) => !o.bot); g.hostId = h ? h.id : null; }
+      if (!g.players.some((o) => !o.bot)) g.players = [];
+      return null;
+    }
+    if (a === 'addBot') {
+      if (!isHost) return 'Only the host can add computer players.';
+      if (g.players.length >= MAX_PLAYERS) return 'The game is full (6 players).';
+      const used = new Set(g.players.map((o) => o.name));
+      const name = BOT_NAMES.find((n) => !used.has(n)) || 'Robot ' + g.players.length;
+      const { player } = addPlayer(g, 'bot' + rid() + rid(), name);
+      player.bot = true;
+      return null;
+    }
+    if (a === 'removeBot') {
+      if (!isHost) return 'Only the host can remove computer players.';
+      const o = P(g, m.target);
+      if (!o || !o.bot) return 'That is not a computer player.';
+      g.players = g.players.filter((x) => x.id !== o.id);
+      log(g, `${o.name} left.`);
       return null;
     }
     if (a === 'start') {
@@ -466,6 +486,161 @@ function act(g, pid, m) {
   return 'Unknown action.';
 }
 
+
+// ---------- computer players ----------
+// Each call makes one bot decision (so people can follow along) and returns
+// a short label, or null when no computer player has anything to do.
+const groupCount = (g, pid, group) => groupIdx(group).filter((i) => g.props[i].owner === pid).length;
+function valueTo(g, bot, i) {
+  // how much a bot is willing to pay for a space
+  const s = SPACES[i];
+  let v = s.price;
+  if (s.type === 'prop') {
+    const grp = groupIdx(s.group), mine = groupCount(g, bot.id, s.group);
+    if (mine === grp.length - 1) v *= 1.6; // completes my set
+    else if (mine > 0) v *= 1.2;
+    const others = g.players.filter((o) => o.id !== bot.id && !o.bankrupt);
+    if (others.some((o) => groupCount(g, o.id, s.group) === grp.length - 1)) v *= 1.4; // blocks someone else's set
+  } else if (s.type === 'station') v *= 1 + 0.2 * countOwned(g, bot.id, 'station');
+  return Math.floor(v);
+}
+function raiseCash(g, bot, need) {
+  // sell a building or mortgage one property; returns true if it did something
+  const mine = SPACES.map((s, i) => i).filter((i) => g.props[i] && g.props[i].owner === bot.id);
+  const built = mine.filter((i) => g.props[i].houses > 0).sort((a, b) => g.props[b].houses - g.props[a].houses);
+  for (const i of built) if (!act(g, bot.id, { action: 'sell', idx: i })) return true;
+  const plain = mine.filter((i) => !g.props[i].mortgaged && !(SPACES[i].type === 'prop' && groupHasHouses(g, SPACES[i].group)))
+    .sort((a, b) => {
+      const inSet = (i) => (SPACES[i].type === 'prop' && ownsGroup(g, bot.id, SPACES[i].group) ? 1 : 0);
+      return inSet(a) - inSet(b) || SPACES[a].price - SPACES[b].price;
+    });
+  for (const i of plain) if (!act(g, bot.id, { action: 'mortgage', idx: i })) return true;
+  return false;
+}
+
+// A computer player looks for the one street that would complete a color group:
+// a swap that completes a group for both sides, or else a generous cash offer.
+function botTradeIdea(g, b) {
+  g.botAsked = g.botAsked || {};
+  const turn = g.turnNo || 0;
+  const tradeable = (i) => SPACES[i].type !== 'prop' || !groupHasHouses(g, SPACES[i].group);
+  for (const group of Object.keys(GROUPS)) {
+    const grp = groupIdx(group);
+    const missing = grp.filter((i) => g.props[i].owner !== b.id);
+    if (missing.length !== 1) continue;
+    const i = missing[0], o = g.props[i].owner && P(g, g.props[i].owner);
+    if (!o || o.bankrupt || !tradeable(i)) continue;
+    const key = b.id + '>' + i;
+    if (turn - (g.botAsked[key] ?? -99) < 12) continue;
+    // something of mine that completes one of their groups?
+    const j = SPACES.map((s, k) => k).find((k) => {
+      const s = SPACES[k];
+      return s.type === 'prop' && s.group !== group && g.props[k].owner === b.id && tradeable(k) &&
+        groupIdx(s.group).filter((x) => g.props[x].owner === o.id).length === groupIdx(s.group).length - 1;
+    });
+    let offer = null;
+    if (j != null) {
+      const diff = SPACES[i].price - SPACES[j].price;
+      offer = { to: o.id, give: [j], get: [i], giveCash: Math.max(0, diff), getCash: Math.max(0, -diff) };
+      if (offer.giveCash > b.cash || offer.getCash > o.cash) offer = null;
+    }
+    if (!offer) {
+      const cash = Math.round((SPACES[i].price * 2.4) / 10) * 10;
+      if (b.cash >= cash + 250) offer = { to: o.id, give: [], get: [i], giveCash: cash, getCash: 0 };
+    }
+    if (!offer) continue;
+    g.botAsked[key] = turn;
+    if (!act(g, b.id, { action: 'propose', ...offer })) return true;
+  }
+  return false;
+}
+
+function botStep(g) {
+  if (g.status !== 'playing') return null;
+  const bots = g.players.filter((p) => p.bot && !p.bankrupt);
+  if (!bots.length) return null;
+
+  // 1. pay debts
+  for (const d of g.debts) {
+    const b = bots.find((x) => x.id === d.from);
+    if (!b) continue;
+    if (b.cash >= d.amount) { act(g, b.id, { action: 'payDebt' }); return 'pay'; }
+    if (raiseCash(g, b, d.amount)) return 'raise';
+    act(g, b.id, { action: 'bankrupt' }); return 'bankrupt';
+  }
+  // 2. auctions
+  const au = g.pending && g.pending.type === 'auction' ? g.pending : null;
+  if (au) {
+    for (const b of bots) {
+      if (!au.active.includes(b.id) || au.bidder === b.id) continue;
+      const max = Math.min(valueTo(g, b, au.idx), b.cash - 60);
+      const next = au.bid + (au.bid < 100 ? 10 : 20);
+      if (next <= max) act(g, b.id, { action: 'bid', amount: next });
+      else act(g, b.id, { action: 'pass' });
+      return 'auction';
+    }
+  }
+  // 3. trade offers sent to a bot
+  const t = g.trade;
+  if (t) {
+    const b = bots.find((x) => x.id === t.to);
+    if (b) {
+      const worth = (list) => list.reduce((n, i) => n + valueTo(g, b, i) * (g.props[i].mortgaged ? 0.5 : 1), 0);
+      const get = worth(t.give) + t.giveCash;
+      const completesMine = t.give.some((i) => SPACES[i].type === 'prop' && groupCount(g, b.id, SPACES[i].group) === groupIdx(SPACES[i].group).length - 1);
+      const give = t.get.reduce((n, i) => {
+        const s = SPACES[i];
+        let v = s.price * (g.props[i].mortgaged ? 0.5 : 1);
+        // giving away the last piece of someone's set is expensive
+        if (s.type === 'prop' && groupCount(g, t.from, s.group) === groupIdx(s.group).length - 1) v *= completesMine ? 1.2 : 2;
+        if (s.type === 'prop' && ownsGroup(g, b.id, s.group)) v *= 2;
+        return n + v;
+      }, 0) + t.getCash;
+      act(g, b.id, { action: get >= give * 1.15 && b.cash - t.getCash >= 0 ? 'acceptTrade' : 'rejectTrade' });
+      return 'trade';
+    }
+  }
+  // 4. the bot's own turn
+  const c = cur(g);
+  if (!c || !c.bot || c.bankrupt) return null;
+  if (g.trade && g.trade.from === c.id && g.phase === 'roll' && !g.rolled) { act(g, c.id, { action: 'cancelTrade' }); return 'withdraw'; }
+  if (g.pending && g.pending.type === 'buy' && g.pending.player === c.id) {
+    const s = SPACES[g.pending.idx];
+    const keen = valueTo(g, c, g.pending.idx) > s.price;
+    const ok = c.cash >= s.price && (c.cash - s.price >= 120 || (keen && c.cash - s.price >= 0));
+    act(g, c.id, { action: ok ? 'buy' : 'auction' });
+    return ok ? 'buy' : 'auction';
+  }
+  if (g.phase === 'roll') {
+    if (c.jail) {
+      const unowned = SPACES.filter((s, i) => g.props[i] && !g.props[i].owner).length;
+      if (unowned > 8) {
+        if (c.jailCards) { act(g, c.id, { action: 'useCard' }); return 'jail'; }
+        if (c.cash > 300) { act(g, c.id, { action: 'payJail' }); return 'jail'; }
+      }
+    }
+    act(g, c.id, { action: 'roll' });
+    return 'roll';
+  }
+  if (g.phase === 'end') {
+    // build one house at a time while there is a comfortable cushion
+    const mine = SPACES.map((s, i) => i).filter((i) => g.props[i] && g.props[i].owner === c.id);
+    const mort = mine.find((i) => g.props[i].mortgaged && c.cash > Math.ceil(SPACES[i].price * 0.55) + 400);
+    if (mort != null && !act(g, c.id, { action: 'unmortgage', idx: mort })) return 'unmortgage';
+    const spots = mine.filter((i) => {
+      const s = SPACES[i];
+      if (s.type !== 'prop' || g.props[i].houses >= 5 || !ownsGroup(g, c.id, s.group)) return false;
+      const hs = groupIdx(s.group).map((k) => g.props[k].houses);
+      return g.props[i].houses === Math.min(...hs) && c.cash - GROUPS[s.group].house >= 250;
+    }).sort((a, b) => SPACES[b].price - SPACES[a].price);
+    for (const i of spots) if (!act(g, c.id, { action: 'build', idx: i })) return 'build';
+    if (!g.trade && botTradeIdea(g, c)) return 'offer';
+    act(g, c.id, { action: 'endTurn' });
+    return 'end';
+  }
+  return null;
+}
+
 function publicState(g) {
   return {
     code: g.code, status: g.status, hostId: g.hostId, turn: g.turn, phase: g.phase,
@@ -475,4 +650,4 @@ function publicState(g) {
   };
 }
 
-module.exports = { createGame, addPlayer, act, publicState, MAX_PLAYERS };
+module.exports = { createGame, addPlayer, act, botStep, publicState, MAX_PLAYERS };

@@ -341,6 +341,7 @@ function renderPlayers() {
   $('#players').innerHTML = S.players.map((p, k) => {
     const badges = [
       p.id === S.hostId ? '<span class="badge soft">host</span>' : '',
+      p.bot ? '<span class="badge soft">computer</span>' : '',
       p.jail ? '<span class="badge warn">in Lockup</span>' : '',
       p.jailCards ? `<span class="badge soft">Free Pass ×${p.jailCards}</span>` : '',
       !p.online && !p.bankrupt ? '<span class="badge soft">away</span>' : '',
@@ -390,16 +391,18 @@ function renderHost() {
 function renderLobby() {
   $('#lobbyCode').innerHTML = S.code.split('').map((c) => `<span>${esc(c)}</span>`).join('');
   $('#lobbyCount').textContent = `(${S.players.length} of 6)`;
-  $('#lobbyPlayers').innerHTML = S.players.map((p) => `<li>${tokenHTML(p, 'dot')}<span class="pname">${esc(p.name)}${p.id === you ? ' (you)' : ''}</span>${p.id === S.hostId ? '<span class="badge soft">host</span>' : ''}</li>`).join('');
+  const host = S.hostId === you;
+  $('#lobbyPlayers').innerHTML = S.players.map((p) => `<li>${tokenHTML(p, 'dot')}<span class="pname">${esc(p.name)}${p.id === you ? ' (you)' : ''}</span>${p.id === S.hostId ? '<span class="badge soft">host</span>' : ''}${p.bot ? '<span class="badge soft">computer</span>' : ''}${p.bot && host ? `<button class="btn sm" data-a="removeBot" data-target="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}</li>`).join('');
+  $('#addBotBtn').hidden = !host || S.players.length >= 6;
+  $('#botNote').hidden = !host || S.players.length >= 6;
   const m = me();
   $('#swatches').innerHTML = TOKEN_COLORS.map((c) => {
     const taken = S.players.some((p) => p.color === c && p.id !== you);
     return `<button style="background:${c}" data-color="${c}" aria-label="Color" aria-pressed="${m && m.color === c}" ${taken ? 'disabled' : ''}></button>`;
   }).join('');
-  const host = S.hostId === you;
   $('#startBtn').hidden = !host;
   $('#startBtn').disabled = S.players.length < 2;
-  $('#lobbyHint').textContent = host ? (S.players.length < 2 ? 'Waiting for at least one more player to join.' : 'Everyone in? Tap Start game.') : 'Waiting for the host to start the game.';
+  $('#lobbyHint').textContent = host ? (S.players.length < 2 ? 'Waiting for at least one more player. You can also add a computer player.' : 'Everyone in? Tap Start game.') : 'Waiting for the host to start the game.';
 }
 
 function drawSkyline() {
@@ -500,6 +503,7 @@ document.addEventListener('click', (e) => {
   if (!a && t.classList.contains('tile')) { focusIdx = Number(t.dataset.i); render(); return; }
   if (!a) return;
   if (a === 'bid') return act('bid', { amount: Number(t.dataset.amt) });
+  if (a === 'removeBot') return act('removeBot', { target: t.dataset.target });
   if (a === 'bidCustom') { const v = Number($('#bidIn').value); if (!v) return toast('Type an amount first.'); return act('bid', { amount: v }); }
   if (['build', 'sell', 'mortgage', 'unmortgage'].includes(a)) return act(a, { idx: Number(t.dataset.i) });
   if (a === 'openTrade') return openTrade();
@@ -540,6 +544,7 @@ $('#joinBtn').onclick = () => {
 $('#codeIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#joinBtn').click(); } });
 $('#nameIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#homeForm').requestSubmit(); } });
 $('#startBtn').onclick = () => act('start');
+$('#addBotBtn').onclick = () => act('addBot');
 $('#leaveBtn').onclick = () => act('leave');
 $('#shareBtn').onclick = async () => {
   const url = location.origin + '/?code=' + S.code;

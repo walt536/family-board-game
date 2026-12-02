@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const { createGame, addPlayer, act, publicState } = require('./game.js');
+const { createGame, addPlayer, act, botStep, publicState } = require('./game.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -69,9 +69,28 @@ function broadcast(g) {
   const state = publicState(g);
   const online = new Set();
   for (const ws of wss.clients) if (ws.code === g.code && ws.playerId) online.add(ws.playerId);
-  state.players.forEach((p) => { p.online = online.has(p.id); });
+  state.players.forEach((p) => { p.online = p.bot || online.has(p.id); });
   for (const ws of wss.clients) if (ws.code === g.code) send(ws, { type: 'state', state, you: ws.playerId || null });
   scheduleSave();
+  scheduleBots(g, online.size > 0);
+}
+
+// ---------- computer players ----------
+// One computer move at a time, with a pause so people can follow along
+// (longer after a roll, so the token can finish walking). Bots wait while nobody is connected.
+const botTimers = new Map(), botLast = new Map();
+function scheduleBots(g, anyoneHere) {
+  if (g.status !== 'playing' || !anyoneHere || botTimers.has(g.code)) return;
+  if (!g.players.some((p) => p.bot && !p.bankrupt)) return;
+  const wait = botLast.get(g.code) === 'roll' ? 2800 : 1100;
+  botTimers.set(g.code, setTimeout(() => {
+    botTimers.delete(g.code);
+    if (games.get(g.code) !== g) return;
+    let r = null;
+    try { r = botStep(g); } catch (e) { console.error('Computer player error:', e); }
+    botLast.set(g.code, r);
+    if (r) broadcast(g);
+  }, wait));
 }
 
 const cleanName = (n) => String(n || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 16);

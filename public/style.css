@@ -210,3 +210,7 @@ label{font-weight:800;display:block;margin-bottom:6px}
 .toks.crowd{gap:.15cqi;padding:.2cqi}
 .toks.crowd .tok,.toks.crowd .tok.me{width:3.6cqi;height:3.6cqi;font-size:1.9cqi;border-width:.3cqi}
 .toks.crowd .tok.me{box-shadow:0 0 0 .35cqi #fff,0 .3cqi 0 rgba(0,0,0,.35)}
+/* buttons and notes that sit on the dark table, not on a card */
+.btn.ondark{background:transparent;color:#fff;border-color:#fff;box-shadow:0 3px 0 rgba(0,0,0,.35)}
+.btn.ondark:active{box-shadow:0 1px 0 rgba(0,0,0,.35)}
+#lobbyHint{color:#dfe2ff}
